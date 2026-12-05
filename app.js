@@ -1,7 +1,7 @@
 'use strict';
 /* OmegaFit: rutina, dieta y progreso. Todo se guarda en este iPhone (localStorage). */
 const D = window.PLAN_DATA;
-const APP_VERSION = '6';
+const APP_VERSION = '7';
 const KEY = 'omegafit.v1'; // clave nueva: empieza de cero sin las sesiones de prueba
 try { localStorage.removeItem('entreno.v1'); } catch (e) {}
 const LIB = Object.fromEntries(D.exercises.map(e => [e.name, e]));
@@ -302,7 +302,8 @@ function viewProgreso() {
 }
 
 function viewPlan() {
-  if (!S.pos) return `<h1>Plan</h1><div class="card"><p>Antes dime por qué ciclo y sesión vas.</p><button class="primary" data-act="goto" data-tab="hoy">Configurar</button></div>`;
+  if (!S.pos) return `<h1>Plan</h1><div class="card"><p>Rutina elegida: <b>${esc(R().name)}</b>. Cuando la tengas, dime en Hoy por qué ciclo y sesión vas.</p><button class="primary" data-act="goto" data-tab="hoy">Ir a Hoy</button></div>${routinesCard()}
+  <h2>Ejercicios</h2><input type="search" placeholder="Buscar ejercicio o músculo" data-set="lib-q" value="${esc(ui.libQ || '')}"><div id="lib" style="margin-top:8px">${libList()}</div>`;
   const p = S.pos;
   let h = `<h1>Plan</h1>
   <div class="card"><div class="row between"><div><span class="small muted">Te toca</span><br><b>${p.cycle > NC() ? 'Rutina terminada' : 'Ciclo ' + p.cycle + ' · ' + esc(SESS()[p.idx].name)}</b></div><button class="sm" data-act="pos">Cambiar</button></div></div>
