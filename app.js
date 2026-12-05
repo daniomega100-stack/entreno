@@ -1,14 +1,33 @@
 'use strict';
 /* OmegaFit: rutina, dieta y progreso. Todo se guarda en este iPhone (localStorage). */
 const D = window.PLAN_DATA;
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 const KEY = 'omegafit.v1'; // clave nueva: empieza de cero sin las sesiones de prueba
 try { localStorage.removeItem('entreno.v1'); } catch (e) {}
 const LIB = Object.fromEntries(D.exercises.map(e => [e.name, e]));
-const SESS = D.sessions;
-const SESS_BY = Object.fromEntries(SESS.map(s => [s.id, s]));
 const SHORT = { D1: 'Push A', D2: 'Pull A', D3: 'Legs A', D4: 'Push B', D5: 'Pull B', D6: 'Legs B' };
-const PHASE = Object.fromEntries(D.plan.map(p => [p.cycle, p]));
+// ---------- rutinas ----------
+// Una rutina: { id, name, cycles:[{phase, note, effort}], sessions:[{id, name, focus, warmup, approach, exercises:[{name, muscle, bold, tempo, rest, plan:[{sets, reps, rir, top} por ciclo]}]}] }
+function topFromReps(r) { const m = String(r || '').match(/(\d+)\D+(\d+)/); if (m) return +m[2]; const n = String(r || '').match(/\d+/); return n ? +n[0] : null; }
+function buildBaseRoutine() {
+  const cyc = D.plan.map(p => ({ phase: p.phase, note: p.focus + (p.load ? ' Carga: ' + p.load : ''), effort: (D.sessions[0].cycles[String(p.cycle)] || {}).effort || '', rir: p.rirBasic + ' / ' + p.rirIso, reps: p.repsBasic + ' / ' + p.repsIso }));
+  return {
+    id: 'base', name: 'Hipertrofia PPL · 8 ciclos', builtIn: true, cycles: cyc,
+    sessions: D.sessions.map(s => ({
+      id: s.id, name: SHORT[s.id], focus: s.subtitle.replace(/^Día \d del ciclo · /, ''), warmup: s.warmup, approach: s.approach,
+      exercises: s.cycles['1'].exercises.map((e, i) => ({
+        name: e.name, muscle: e.muscle, bold: e.bold, tempo: e.tempo, rest: e.rest,
+        plan: cyc.map((_, ci) => { const x = s.cycles[String(ci + 1)].exercises[i]; return { sets: x.sets, reps: x.reps, rir: x.rir, top: x.top }; })
+      }))
+    }))
+  };
+}
+function R() { return S.routines.find(r => r.id === S.activeRoutine) || S.routines[0]; }
+function SESS() { return R().sessions; }
+function NC() { return R().cycles.length; }
+function sessBy(id, r) { return (r || R()).sessions.find(s => s.id === id); }
+function sname(id, w) { const s = sessBy(id) || (S.routines.map(r => sessBy(id, r)).find(Boolean)); return (w && w.sessionName) || (s ? s.name : id); }
+function cyclePlan(e, cycle) { return e.plan[Math.min(cycle, e.plan.length) - 1] || e.plan[e.plan.length - 1]; }
 const KEY_LIFTS = ['Press inclinado con mancuernas', 'Press militar con mancuernas sentado', 'Jalón al pecho agarre ancho', 'Remo en T', 'Belt squat', 'Peso muerto rumano con mancuernas'];
 
 // ---------- estado ----------
@@ -19,9 +38,19 @@ function blank() {
   return { v: 1, pos: null, workouts: (D.history || []).map(w => ({ ...w })), current: null, swaps: {}, diet: {}, measures: [], timer: null };
 }
 function load() {
-  try { const raw = localStorage.getItem(KEY); if (raw) return Object.assign(blank(), JSON.parse(raw)); } catch (e) {}
-  return blank();
+  let s = blank();
+  try { const raw = localStorage.getItem(KEY); if (raw) s = Object.assign(blank(), JSON.parse(raw)); } catch (e) {}
+  return hydrate(s);
 }
+function hydrate(s) {
+  if (!s.routines || !s.routines.length) s.routines = [buildBaseRoutine()];
+  if (!s.activeRoutine || !s.routines.some(r => r.id === s.activeRoutine)) s.activeRoutine = s.routines[0].id;
+  if (!s.customExercises) s.customExercises = [];
+  if (!s.routinePos) s.routinePos = {};
+  return s;
+}
+function libGet(n) { return S.customExercises.find(e => e.name === n) || LIB[n]; }
+function allEx() { return [...D.exercises, ...S.customExercises]; }
 function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 
 // ---------- utilidades ----------
@@ -48,10 +77,10 @@ function toast(msg) { document.querySelectorAll('.toast').forEach(x => x.remove(
 
 // ---------- plan ----------
 function planFor(cycle, sid) {
-  const c = SESS_BY[sid].cycles[String(cycle)];
-  return c.exercises.map(e => ({ ...e, planned: e.name, name: S.swaps[e.name] || e.name }));
+  const s = sessBy(sid); if (!s) return [];
+  return s.exercises.map(e => { const p = cyclePlan(e, cycle); return { ...e, ...p, top: p.top || topFromReps(p.reps), planned: e.name, name: S.swaps[e.name] || e.name }; });
 }
-function cycleInfo(cycle, sid) { return SESS_BY[sid].cycles[String(cycle)]; }
+function cycleInfo(cycle, sid) { const c = R().cycles[Math.min(cycle, NC()) - 1] || {}; return { effort: c.effort || '', note: c.note || '', phase: c.phase || '', exercises: planFor(cycle, sid) }; }
 function sortedWorkouts() { return [...S.workouts].sort((a, b) => (a.date + (a.end || '')).localeCompare(b.date + (b.end || ''))); }
 function lastPerf(name, exceptId) {
   const ws = sortedWorkouts().reverse();
@@ -67,15 +96,10 @@ function reachedTop(entry, top, nSets) {
   if (!top || done.length < nSets) return false;
   return done.slice(0, nSets).every(s => num(s.reps) >= top);
 }
-function topOf(name) {
-  // tope del rango para un ejercicio, si está en el plan
-  for (const s of SESS) for (const c of Object.values(s.cycles)) for (const e of c.exercises) if (e.name === name) return e.top;
-  return null;
-}
 function advance() {
   if (!S.pos) return;
   S.pos.idx += 1;
-  if (S.pos.idx > 5) { S.pos.idx = 0; S.pos.cycle += 1; }
+  if (S.pos.idx > SESS().length - 1) { S.pos.idx = 0; S.pos.cycle += 1; }
 }
 
 // ---------- temporizador de descanso ----------
@@ -126,47 +150,49 @@ function render() {
   document.body.classList.toggle('in-session', !!(S.current && ui.tab === 'sesion'));
   Diet.ensure();
   if (!S.pos && (ui.tab === 'hoy' || ui.tab === 'sesion')) { $view.innerHTML = viewSetup(); tick(); return; }
-  const v = { hoy: viewHoy, sesion: viewSession, dieta: () => Diet.view(), progreso: viewProgreso, plan: viewPlan }[ui.tab] || viewHoy;
+  const v = { hoy: viewHoy, sesion: viewSession, dieta: () => Diet.view(), progreso: viewProgreso, plan: viewPlan, rutina: () => Rut.view() }[ui.tab] || viewHoy;
   $view.innerHTML = v();
   tick();
 }
 
 function brand() { return '<div class="brand"><img src="icons/logo-160.png" alt=""><img class="name" src="icons/nombre.png" alt="OmegaFit"></div>'; }
 
+function cycleOptions(sel) { return R().cycles.map((c, i) => `<option value="${i + 1}" ${i + 1 == sel ? 'selected' : ''}>Ciclo ${i + 1}${c.phase ? ' · ' + esc(c.phase) : ''}</option>`).join(''); }
 function viewSetup() {
   const sel = S._setup || { cycle: 1, idx: 0 };
   return `${brand()}<h1>Antes de empezar</h1>
-  <div class="card"><p>He cargado tu programa de 8 ciclos, tus 41 ejercicios y tu plan de comidas.</p>
+  <div class="card"><p>Tu rutina, la biblioteca de ejercicios y tu plan de comidas ya están cargados.</p>
   <p class="muted small">Empiezas de cero: lo que apuntes desde hoy será tu historial.</p></div>
+  <div class="card"><p class="small">Rutina: <b>${esc(R().name)}</b></p><button class="sm" data-act="goto" data-tab="plan">Elegir o crear otra rutina</button></div>
   <div class="card"><h3>¿Por dónde vas?</h3>
-  <label>Ciclo</label><select data-set="setup-cycle">${D.plan.map(p => `<option value="${p.cycle}" ${p.cycle == sel.cycle ? 'selected' : ''}>Ciclo ${p.cycle} · ${esc(p.phase)}</option>`).join('')}</select>
-  <label>Próxima sesión que te toca</label><select data-set="setup-idx">${SESS.map((s, i) => `<option value="${i}" ${i == sel.idx ? 'selected' : ''}>${s.id.replace('D', 'Día ')} · ${SHORT[s.id]}</option>`).join('')}</select>
+  <label>Ciclo</label><select data-set="setup-cycle">${cycleOptions(sel.cycle)}</select>
+  <label>Próxima sesión que te toca</label><select data-set="setup-idx">${SESS().map((s, i) => `<option value="${i}" ${i == sel.idx ? 'selected' : ''}>Día ${i + 1} · ${esc(s.name)}</option>`).join('')}</select>
   <p class="muted small">Puedes cambiarlo cuando quieras en Plan.</p>
   <button class="primary block" data-act="setup-ok" style="margin-top:12px">Empezar</button></div>` + Diet.summary();
 }
 
 function viewHoy() {
   const p = S.pos;
-  if (p.cycle > 8) {
-    return `<h1>Hoy</h1><div class="card hl"><h3>Programa terminado</h3><p>Has completado los 8 ciclos. Toca una semana de descanso activo antes del siguiente bloque.</p><button data-act="goto" data-tab="plan">Volver a un ciclo</button></div>` + Diet.summary();
+  if (p.cycle > NC()) {
+    return `<h1>Hoy</h1><div class="card hl"><h3>Programa terminado</h3><p>Has completado los ${NC()} ciclos de «${esc(R().name)}». Puedes crear una rutina nueva o volver a un ciclo en Plan.</p><button data-act="goto" data-tab="plan">Ir a Plan</button></div>` + Diet.summary();
   }
-  const sid = SESS[p.idx].id, sess = SESS_BY[sid], ci = cycleInfo(p.cycle, sid), ph = PHASE[p.cycle];
+  const sid = SESS()[p.idx].id, sess = sessBy(sid), ci = cycleInfo(p.cycle, sid);
   const ex = planFor(p.cycle, sid);
   const last = sortedWorkouts().slice(-1)[0];
-  const restHint = last && last.sessionId === 'D6' && last.date === today() && p.idx === 0;
+  const restHint = last && last.date === today() && p.idx === 0 && SESS().length > 1;
   const ups = ex.filter(e => { const lp = lastPerf(e.name); return lp && reachedTop(lp.e, e.top, Math.min(e.sets, lp.e.sets.length)); }).map(e => e.name);
   let h = `${brand()}<h1>Hoy</h1><p class="muted" style="margin-top:-8px">${esc(fmtDate(today(), true))}</p>`;
   if (S.current) {
-    h += `<div class="card hl"><h3>Sesión en curso</h3><p>${esc(SHORT[S.current.sessionId])} · ciclo ${S.current.cycle}</p><button class="primary block" data-act="goto" data-tab="sesion">Continuar</button></div>`;
+    h += `<div class="card hl"><h3>Sesión en curso</h3><p>${esc(sname(S.current.sessionId))} · ciclo ${S.current.cycle}</p><button class="primary block" data-act="goto" data-tab="sesion">Continuar</button></div>`;
   } else {
     h += `<div class="card hl">
-      <div class="row between"><span class="tag">Ciclo ${p.cycle} · ${esc(ph.phase)}</span><span class="tag">${esc(ci.effort.replace('Esfuerzo: ', ''))}</span></div>
-      <h2 style="margin:10px 0 2px">${esc(SHORT[sid])}</h2>
-      <p class="muted small">${esc(sess.subtitle.replace(/^Día \d del ciclo · /, ''))}</p>
-      ${restHint ? '<p class="small" style="color:var(--warn)">Ayer o hoy hiciste Legs B: según el plan hoy toca descanso o cardio suave.</p>' : ''}
+      <div class="row between"><span class="tag">Ciclo ${p.cycle} de ${NC()}${ci.phase ? ' · ' + esc(ci.phase) : ''}</span>${ci.effort ? `<span class="tag">${esc(ci.effort.replace('Esfuerzo: ', ''))}</span>` : ''}</div>
+      <h2 style="margin:10px 0 2px">${esc(sess.name)}</h2>
+      <p class="muted small">${esc(sess.focus || '')}</p>
+      ${restHint ? '<p class="small" style="color:var(--warn)">Hoy cerraste el ciclo: según el plan toca descanso o cardio suave.</p>' : ''}
       <p class="small">${ex.map(e => esc(e.name) + (e.name !== e.planned ? ' <span class="tag swap">cambiado</span>' : '')).join(' · ')}</p>
       ${ups.length ? `<p class="small" style="color:var(--up)">Sube carga en: ${ups.map(esc).join(', ')}.</p>` : ''}
-      <button class="primary block" data-act="start" style="margin-top:8px">Empezar ${esc(SHORT[sid])}</button>
+      <button class="primary block" data-act="start" style="margin-top:8px">Empezar ${esc(sess.name)}</button>
       <div class="row" style="margin-top:8px"><button class="ghost sm" data-act="skip">Saltar esta sesión</button></div>
     </div>`;
   }
@@ -180,11 +206,11 @@ function viewHoy() {
 function viewSession() {
   const w = S.current;
   if (!w) { ui.tab = 'hoy'; return viewHoy(); }
-  const sess = SESS_BY[w.sessionId], ci = cycleInfo(w.cycle, w.sessionId);
+  const sess = sessBy(w.sessionId) || { warmup: '', approach: '' }, ci = cycleInfo(w.cycle, w.sessionId);
   const plan = planFor(w.cycle, w.sessionId);
-  let h = `<div class="session-head"><div class="row between"><button class="ghost" data-act="goto" data-tab="hoy">Salir</button><b>${esc(SHORT[w.sessionId])} · C${w.cycle}</b><button class="ghost" data-act="finish">Terminar</button></div></div>
-  <p class="small muted">${esc(ci.effort)}</p>
-  <details><summary>Calentamiento</summary><p class="small">${esc(sess.warmup)}</p><p class="small muted">${esc(sess.approach)}</p></details>`;
+  let h = `<div class="session-head"><div class="row between"><button class="ghost" data-act="goto" data-tab="hoy">Salir</button><b>${esc(sname(w.sessionId, w))} · C${w.cycle}</b><button class="ghost" data-act="finish">Terminar</button></div></div>
+  ${ci.effort ? `<p class="small muted">${esc(ci.effort)}</p>` : ''}
+  ${sess.warmup || sess.approach ? `<details><summary>Calentamiento</summary><p class="small">${esc(sess.warmup || '')}</p><p class="small muted">${esc(sess.approach || '')}</p></details>` : ''}`;
   w.entries.forEach((en, i) => {
     const pe = plan.find(p => p.planned === en.planned) || plan[i] || {};
     const lp = lastPerf(en.done, w.id);
@@ -194,7 +220,7 @@ function viewSession() {
     h += `<div class="ex ${allOk ? 'done' : ''}" id="ex${i}">
       <div class="row between"><h3 class="grow">${esc(en.done)}${pe.bold ? ' <span class="tag">básico</span>' : ''}</h3></div>
       ${en.done !== en.planned ? `<p class="small"><span class="tag swap">en lugar de ${esc(en.planned)}</span></p>` : ''}
-      <div class="target">${pe.sets} × ${esc(pe.reps)} · RIR ${esc(pe.rir)} · tempo ${esc(pe.tempo)} · descanso ${esc(pe.rest)}</div>
+      <div class="target">${pe.sets} × ${esc(pe.reps)}${pe.rir !== '' && pe.rir != null ? ' · RIR ' + esc(pe.rir) : ''}${pe.tempo ? ' · tempo ' + esc(pe.tempo) : ''}${pe.rest ? ' · descanso ' + esc(pe.rest) : ''}</div>
       ${lp ? `<div class="last">Última vez (${esc(fmtDate(lp.w.date))}): ${lp.e.sets.map(s => fmtN(num(s.kg)) + '×' + fmtN(num(s.reps))).join(' · ')}${lastTop ? ' · <span style="color:var(--up)">toca subir carga</span>' : ''}</div>` : '<div class="last">Sin registros todavía. Busca una carga con la que te queden las reps en recámara del ciclo.</div>'}
       <div class="sets"><div class="set-head"><span>serie</span><span>kg</span><span>reps</span><span></span></div>
       ${en.sets.map((s, j) => `<div class="set ${s.ok ? 'ok' : ''}"><span class="n">${j + 1}</span>
@@ -259,15 +285,15 @@ function viewProgreso() {
       <p class="small muted">Fórmula de Epley con tu mejor serie: kg × (1 + reps / 30).</p></div>`;
   }
   // adherencia
-  const byC = {}; ws.forEach(w => { byC[w.cycle] = byC[w.cycle] || new Set(); byC[w.cycle].add(w.sessionId); });
+  const byC = {}; ws.filter(w => (w.routineId || 'base') === R().id).forEach(w => { byC[w.cycle] = byC[w.cycle] || new Set(); byC[w.cycle].add(w.sessionId); });
   h += `<div class="card"><h3>Sesiones por ciclo</h3><table><tr><th>Ciclo</th><th>Fase</th><th class="num">Hechas</th></tr>
-    ${D.plan.filter(p => byC[p.cycle] || p.cycle <= (S.pos ? S.pos.cycle : 1)).map(p => `<tr><td>${p.cycle}</td><td>${esc(p.phase)}</td><td class="num">${byC[p.cycle] ? byC[p.cycle].size : 0} de 6</td></tr>`).join('')}</table></div>`;
+    ${R().cycles.map((c, i) => ({ n: i + 1, c })).filter(({ n }) => byC[n] || n <= (S.pos ? S.pos.cycle : 1)).map(({ n, c }) => `<tr><td>${n}</td><td>${esc(c.phase || '')}</td><td class="num">${byC[n] ? byC[n].size : 0} de ${SESS().length}</td></tr>`).join('')}</table></div>`;
   // historial
   h += `<h2>Historial</h2>`;
   if (!ws.length) h += '<p class="empty">Aún no hay sesiones.</p>';
   ws.slice().reverse().forEach(w => {
     const open = ui.openHist === w.id;
-    h += `<div class="card"><div class="row between" data-act="hist" data-id="${w.id}" style="cursor:pointer"><div><b>${esc(SHORT[w.sessionId])}</b> <span class="small muted">C${w.cycle} · ${esc(fmtDate(w.date))}${w.imported ? ' · del Excel' : ''}</span></div><span class="small">${Math.round(volume(w)).toLocaleString('es-ES')} kg</span></div>
+    h += `<div class="card"><div class="row between" data-act="hist" data-id="${w.id}" style="cursor:pointer"><div><b>${esc(sname(w.sessionId, w))}</b> <span class="small muted">C${w.cycle} · ${esc(fmtDate(w.date))}${w.imported ? ' · del Excel' : ''}</span></div><span class="small">${Math.round(volume(w)).toLocaleString('es-ES')} kg</span></div>
       ${open ? `<table style="margin-top:8px">${w.entries.map(e => `<tr><td>${esc(e.done)}${e.done !== e.planned ? '<br><span class="small muted">en lugar de ' + esc(e.planned) + '</span>' : ''}${e.note ? '<br><span class="small muted">' + esc(e.note) + '</span>' : ''}</td><td class="num small">${e.sets.map(s => fmtN(num(s.kg)) + '×' + fmtN(num(s.reps))).join('<br>')}</td></tr>`).join('')}</table>
       <p class="small muted">${w.rpe ? 'RPE ' + w.rpe + ' · ' : ''}${w.minutes ? w.minutes + ' min · ' : ''}${w.sleep ? w.sleep + ' h de sueño' : ''}</p>
       <button class="ghost sm danger" data-act="del-workout" data-id="${w.id}">Borrar esta sesión</button>` : ''}</div>`;
@@ -279,13 +305,14 @@ function viewPlan() {
   if (!S.pos) return `<h1>Plan</h1><div class="card"><p>Antes dime por qué ciclo y sesión vas.</p><button class="primary" data-act="goto" data-tab="hoy">Configurar</button></div>`;
   const p = S.pos;
   let h = `<h1>Plan</h1>
-  <div class="card"><div class="row between"><div><span class="small muted">Te toca</span><br><b>${p.cycle > 8 ? 'Programa terminado' : 'Ciclo ' + p.cycle + ' · ' + esc(SHORT[SESS[p.idx].id])}</b></div><button class="sm" data-act="pos">Cambiar</button></div></div>
-  <h2>Sesiones del ciclo ${Math.min(p.cycle, 8)}</h2>
-  ${SESS.map(s => `<button class="lib-item" data-act="sess" data-id="${s.id}"><b>${s.id.replace('D', 'Día ')} · ${SHORT[s.id]}</b><span class="sub">${esc(s.subtitle.replace(/^Día \d del ciclo · /, ''))}</span></button>`).join('')}
-  <h2>Los 8 ciclos</h2>
-  <div class="card"><table><tr><th>C</th><th>Fase</th><th>RIR</th><th>Reps</th></tr>
-  ${D.plan.map(c => `<tr ${c.cycle === p.cycle ? 'style="color:var(--accent)"' : ''}><td>${c.cycle}</td><td>${esc(c.phase)}</td><td>${esc(c.rirBasic)} / ${esc(c.rirIso)}</td><td>${esc(c.repsBasic)} / ${esc(c.repsIso)}</td></tr>`).join('')}</table>
-  <p class="small muted">RIR y reps: básicos / aislamientos.</p></div>
+  <div class="card"><div class="row between"><div><span class="small muted">Te toca</span><br><b>${p.cycle > NC() ? 'Rutina terminada' : 'Ciclo ' + p.cycle + ' · ' + esc(SESS()[p.idx].name)}</b></div><button class="sm" data-act="pos">Cambiar</button></div></div>
+  ${routinesCard()}
+  <h2>Sesiones del ciclo ${Math.min(p.cycle, NC())}</h2>
+  ${SESS().map((s, i) => `<button class="lib-item" data-act="sess" data-id="${s.id}"><b>Día ${i + 1} · ${esc(s.name)}</b><span class="sub">${esc(s.focus || '')}</span></button>`).join('')}
+  <h2>Los ${NC()} ciclos</h2>
+  <div class="card"><table><tr><th>C</th><th>Fase</th>${R().cycles.some(c => c.rir) ? '<th>RIR</th><th>Reps</th>' : ''}</tr>
+  ${R().cycles.map((c, i) => `<tr ${i + 1 === p.cycle ? 'style="color:var(--accent)"' : ''}><td>${i + 1}</td><td>${esc(c.phase || '')}</td>${R().cycles.some(c => c.rir) ? `<td>${esc(c.rir || '')}</td><td>${esc(c.reps || '')}</td>` : ''}</tr>`).join('')}</table>
+  ${R().cycles.some(c => c.rir) ? '<p class="small muted">RIR y reps: básicos / aislamientos.</p>' : ''}</div>
   <h2>Ejercicios</h2>
   <input type="search" placeholder="Buscar ejercicio o músculo" data-set="lib-q" value="${esc(ui.libQ || '')}">
   <div id="lib" style="margin-top:8px">${libList()}</div>
@@ -301,8 +328,8 @@ function viewPlan() {
 function libList() {
   const q = (ui.libQ || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const list = D.exercises.filter(e => !q || norm(e.name + ' ' + e.muscle + ' ' + e.equipment).includes(q));
-  return list.map(e => `<button class="lib-item" data-act="info" data-name="${esc(e.name)}"><b>${esc(e.name)}</b><span class="sub">${esc(e.muscle)} · ${esc(e.equipment)}</span></button>`).join('') || '<p class="empty">Nada con ese nombre.</p>';
+  const list = allEx().filter(e => !q || norm(e.name + ' ' + e.muscle + ' ' + e.equipment).includes(q));
+  return list.map(e => `<button class="lib-item" data-act="info" data-name="${esc(e.name)}"><b>${esc(e.name)}</b><span class="sub">${esc(e.muscle)}${e.equipment ? ' · ' + esc(e.equipment) : ''}</span></button>`).join('') || '<p class="empty">Nada con ese nombre.</p>';
 }
 function guideHtml() {
   // agrupa la guía por apartados numerados
@@ -321,15 +348,15 @@ function closeSheet() { $sheet.hidden = true; $sheet.innerHTML = ''; }
 $sheet.addEventListener('click', e => { if (e.target === $sheet) closeSheet(); });
 
 function sheetInfo(name, planned) {
-  const e = LIB[name] || LIB[planned] || null;
-  const own = LIB[name];
+  const e = libGet(name) || libGet(planned) || null;
+  const own = libGet(name);
   let h = `<h2 style="margin-top:0">${esc(name)}</h2>`;
   if (!own) h += `<p class="small muted">Ejercicio alternativo sin ficha propia. Abajo tienes la ficha del original.</p>`;
   if (e) {
-    h += `<p><span class="tag">${esc(e.muscle)}</span><span class="tag">${esc(e.equipment)}</span></p>
-    <h3>Técnica</h3><p class="small">${esc(e.technique)}</p>
-    <h3 style="margin-top:12px">Errores típicos</h3><p class="small">${esc(e.errors)}</p>
-    <h3 style="margin-top:12px">Si la máquina está ocupada</h3><p class="small">${esc(e.alternative)}</p>
+    h += `<p><span class="tag">${esc(e.muscle)}</span>${e.equipment ? `<span class="tag">${esc(e.equipment)}</span>` : ''}</p>
+    ${e.technique ? `<h3>Técnica</h3><p class="small">${esc(e.technique)}</p>` : ''}
+    ${e.errors ? `<h3 style="margin-top:12px">Errores típicos</h3><p class="small">${esc(e.errors)}</p>` : ''}
+    ${e.alternative ? `<h3 style="margin-top:12px">Si la máquina está ocupada</h3><p class="small">${esc(e.alternative)}</p>` : ''}
     ${e.video ? `<a class="btn" href="${esc(e.video)}" target="_blank" rel="noopener" style="margin-top:12px">Ver vídeo</a>` : `<a class="btn" href="https://www.youtube.com/results?search_query=${encodeURIComponent(e.name + ' técnica')}" target="_blank" rel="noopener" style="margin-top:12px">Buscar vídeo</a>`}`;
   }
   h += `<button class="block" data-act="close" style="margin-top:14px">Cerrar</button>`;
@@ -337,14 +364,14 @@ function sheetInfo(name, planned) {
 }
 
 function swapOptions(planned, current) {
-  const base = LIB[planned];
-  const muscle = base ? base.muscle : (LIB[current] || {}).muscle;
+  const base = libGet(planned);
+  const muscle = base ? base.muscle : (libGet(current) || {}).muscle;
   const opts = [];
   if (current !== planned) opts.push({ name: planned, sub: 'Volver al ejercicio del plan' });
   if (base && base.alternative) {
     base.alternative.replace(/\.$/, '').split(/;\s*/).forEach(a => { const n = a.trim().replace(/^./, c => c.toUpperCase()); if (n && n !== current) opts.push({ name: n, sub: 'Alternativa de tu plan' }); });
   }
-  D.exercises.filter(x => x.muscle === muscle && x.name !== current && x.name !== planned).forEach(x => opts.push({ name: x.name, sub: x.equipment }));
+  allEx().filter(x => x.muscle === muscle && x.name !== current && x.name !== planned).forEach(x => opts.push({ name: x.name, sub: x.equipment }));
   return opts;
 }
 let swapSel = null;
@@ -386,26 +413,26 @@ function sheetMeasure() {
 }
 
 function sheetSession(sid) {
-  const c = Math.min(S.pos.cycle, 8), s = SESS_BY[sid], ci = cycleInfo(c, sid);
-  openSheet(`<h2 style="margin-top:0">${esc(SHORT[sid])} · ciclo ${c}</h2>
+  const c = Math.min(S.pos.cycle, NC()), s = sessBy(sid), ci = cycleInfo(c, sid);
+  openSheet(`<h2 style="margin-top:0">${esc(s.name)} · ciclo ${c}</h2>
   <p class="small muted">${esc(ci.effort)}</p><p class="small">${esc(ci.note)}</p>
-  <table>${planFor(c, sid).map(e => `<tr><td>${esc(e.name)}${e.name !== e.planned ? '<br><span class="small muted">en lugar de ' + esc(e.planned) + '</span>' : ''}</td><td class="num small">${e.sets} × ${esc(e.reps)}<br>RIR ${esc(e.rir)}</td></tr>`).join('')}</table>
-  <details style="margin-top:10px"><summary>Calentamiento</summary><p class="small">${esc(s.warmup)}</p></details>
-  ${Object.keys(S.swaps).some(k => ci.exercises.some(e => e.name === k)) ? '<button class="sm" data-act="unswap" data-id="' + sid + '">Quitar cambios permanentes de esta sesión</button>' : ''}
+  <table>${planFor(c, sid).map(e => `<tr><td>${esc(e.name)}${e.name !== e.planned ? '<br><span class="small muted">en lugar de ' + esc(e.planned) + '</span>' : ''}</td><td class="num small">${e.sets} × ${esc(e.reps)}${e.rir !== '' && e.rir != null ? '<br>RIR ' + esc(e.rir) : ''}</td></tr>`).join('')}</table>
+  ${s.warmup ? `<details style="margin-top:10px"><summary>Calentamiento</summary><p class="small">${esc(s.warmup)}</p></details>` : ''}
+  ${Object.keys(S.swaps).some(k => ci.exercises.some(e => e.planned === k)) ? '<button class="sm" data-act="unswap" data-id="' + sid + '">Quitar cambios permanentes de esta sesión</button>' : ''}
   <button class="block" data-act="close" style="margin-top:12px">Cerrar</button>`);
 }
 
 function sheetPos() {
-  const sel = { cycle: S.pos.cycle > 8 ? 8 : S.pos.cycle, idx: S.pos.idx };
+  const sel = { cycle: Math.min(S.pos.cycle, NC()), idx: Math.min(S.pos.idx, SESS().length - 1) };
   openSheet(`<h2 style="margin-top:0">¿Por dónde vas?</h2>
-  <label>Ciclo</label><select data-set="pos-cycle">${D.plan.map(p => `<option value="${p.cycle}" ${p.cycle == sel.cycle ? 'selected' : ''}>Ciclo ${p.cycle} · ${esc(p.phase)}</option>`).join('')}</select>
-  <label>Próxima sesión</label><select data-set="pos-idx">${SESS.map((s, i) => `<option value="${i}" ${i == sel.idx ? 'selected' : ''}>${SHORT[s.id]}</option>`).join('')}</select>
+  <label>Ciclo</label><select data-set="pos-cycle">${cycleOptions(sel.cycle)}</select>
+  <label>Próxima sesión</label><select data-set="pos-idx">${SESS().map((s, i) => `<option value="${i}" ${i == sel.idx ? 'selected' : ''}>Día ${i + 1} · ${esc(s.name)}</option>`).join('')}</select>
   <div class="row" style="margin-top:16px"><button class="grow" data-act="close">Cancelar</button><button class="primary grow" data-act="pos-ok">Guardar</button></div>`);
 }
 
 // ---------- acciones ----------
 function startSession() {
-  const sid = SESS[S.pos.idx].id;
+  const sid = SESS()[S.pos.idx].id;
   const plan = planFor(S.pos.cycle, sid);
   const id = 'w' + Date.now();
   S.current = {
@@ -422,8 +449,8 @@ function finishSession() {
   const w = S.current, f = w._fin || {};
   const entries = w.entries.map(e => ({ planned: e.planned, done: e.done, note: e.note, sets: e.sets.filter(s => num(s.kg) != null && num(s.reps) != null).map(s => ({ kg: num(s.kg), reps: num(s.reps) })) })).filter(e => e.sets.length);
   if (!entries.length) { toast('No hay ninguna serie con kg y reps. Usa «Descartar» si no quieres guardarla.'); return; }
-  S.workouts.push({ id: w.id, date: w.date, cycle: w.cycle, sessionId: w.sessionId, end: new Date().toISOString(), rpe: f.rpe, minutes: num(f.minutes), sleep: num(f.sleep), entries });
-  if (S.pos.cycle === w.cycle && SESS[S.pos.idx].id === w.sessionId) advance();
+  S.workouts.push({ id: w.id, date: w.date, cycle: w.cycle, sessionId: w.sessionId, sessionName: sname(w.sessionId), routineId: R().id, end: new Date().toISOString(), rpe: f.rpe, minutes: num(f.minutes), sleep: num(f.sleep), entries });
+  if (S.pos.cycle === w.cycle && SESS()[S.pos.idx] && SESS()[S.pos.idx].id === w.sessionId) advance();
   S.current = null; S.timer = null; save(); closeSheet();
   if (wakeLock) { wakeLock.release(); wakeLock = null; }
   ui.tab = 'hoy'; render(); toast('Sesión guardada');
@@ -442,7 +469,7 @@ function importData(file) {
     try {
       const d = JSON.parse(r.result);
       if (!d || !Array.isArray(d.workouts)) throw new Error('formato');
-      S = Object.assign(blank(), d); save(); render(); toast('Copia cargada');
+      S = hydrate(Object.assign(blank(), d)); save(); render(); toast('Copia cargada');
     } catch (e) { toast('Ese archivo no es una copia de OmegaFit.'); }
   };
   r.readAsText(file);
@@ -463,6 +490,7 @@ document.addEventListener('click', ev => {
   const el = ev.target.closest('[data-act]'); if (!el) return;
   const a = el.dataset.act, i = +el.dataset.i, j = +el.dataset.j;
   if (a.startsWith('d-') && Diet.click(a, el)) return;
+  if (a.startsWith('r-') && Rut.click(a, el)) return;
   switch (a) {
     case 'setup-ok': { const s = S._setup || { cycle: 1, idx: 0 }; S.pos = { cycle: +s.cycle, idx: +s.idx }; delete S._setup; save(); render(); break; }
     case 'goto': ui.tab = el.dataset.tab; closeSheet(); render(); window.scrollTo(0, 0); break;
@@ -501,7 +529,7 @@ document.addEventListener('click', ev => {
     case 'd-next': ui.dietDate = addDays(ui.dietDate, 1); render(); break;
     case 'measure': sheetMeasure(); break;
     case 'measure-ok': {
-      const m = { id: 'm' + Date.now(), cycle: S.pos ? Math.min(S.pos.cycle, 8) : null };
+      const m = { id: 'm' + Date.now(), cycle: S.pos ? Math.min(S.pos.cycle, NC()) : null };
       document.querySelectorAll('#sheet [data-m]').forEach(inp => { const k = inp.dataset.m; m[k] = k === 'date' ? inp.value : num(inp.value); });
       if (!m.weight && !m.waist) { toast('Apunta al menos el peso o la cintura'); break; }
       S.measures.push(m); save(); closeSheet(); render(); toast('Guardado'); break;
@@ -510,11 +538,11 @@ document.addEventListener('click', ev => {
     case 'hist': ui.openHist = ui.openHist === el.dataset.id ? null : el.dataset.id; render(); break;
     case 'del-workout': if (confirmInline('dw' + el.dataset.id)) { S.workouts = S.workouts.filter(w => w.id !== el.dataset.id); save(); render(); } break;
     case 'sess': sheetSession(el.dataset.id); break;
-    case 'unswap': { const c = cycleInfo(Math.min(S.pos.cycle, 8), el.dataset.id); c.exercises.forEach(e => delete S.swaps[e.name]); save(); closeSheet(); render(); toast('Cambios quitados'); break; }
+    case 'unswap': { sessBy(el.dataset.id).exercises.forEach(e => delete S.swaps[e.name]); save(); closeSheet(); render(); toast('Cambios quitados'); break; }
     case 'pos': sheetPos(); break;
     case 'pos-ok': { const c = +document.querySelector('[data-set="pos-cycle"]').value, x = +document.querySelector('[data-set="pos-idx"]').value; S.pos = { cycle: c, idx: x }; save(); closeSheet(); render(); break; }
     case 'export': exportData(); break;
-    case 'reset': if (confirmInline('reset')) { localStorage.removeItem(KEY); S = blank(); render(); } break;
+    case 'reset': if (confirmInline('reset')) { localStorage.removeItem(KEY); S = hydrate(blank()); render(); } break;
   }
 });
 
@@ -525,6 +553,7 @@ document.addEventListener('input', ev => {
     if (t.dataset.in === 'note') en.note = t.value; else en.sets[+t.dataset.j][t.dataset.in] = t.value;
     save(); return;
   }
+  if (Rut.input(t)) return;
   if (Diet.input(t)) return;
   switch (t.dataset.set) {
     case 'setup-cycle': S._setup = Object.assign(S._setup || { cycle: 1, idx: 0 }, { cycle: +t.value }); break;
@@ -538,6 +567,7 @@ document.addEventListener('input', ev => {
 document.addEventListener('toggle', ev => Diet.toggle(ev.target), true);
 document.addEventListener('change', ev => {
   const t = ev.target;
+  if (Rut.change(t)) return;
   if (Diet.change(t)) return;
   if (t.dataset.set === 'prog-ex') { ui.progEx = t.value; render(); }
   if (t.dataset.set === 'import' && t.files[0]) { importData(t.files[0]); t.value = ''; }

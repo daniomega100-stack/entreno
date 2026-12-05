@@ -128,3 +128,7 @@ details.menu-meal summary { font-size: 16px; }
 .mrow .bar { margin: 3px 0 8px; }
 
 .upd { position: fixed; left: 10px; right: 10px; top: calc(var(--safe-t) + 8px); z-index: 40; background: var(--card2); border: 1px solid var(--accent); border-radius: 14px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; max-width: 620px; margin: 0 auto; }
+
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 8px; }
+.cyc-table input { padding: 8px 6px; text-align: center; }
+.cyc-table td { padding: 4px 3px; }
