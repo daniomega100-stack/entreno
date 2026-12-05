@@ -1,7 +1,8 @@
 'use strict';
-/* Entreno: rutina, dieta y progreso. Todo se guarda en este iPhone (localStorage). */
+/* OmegaFit: rutina, dieta y progreso. Todo se guarda en este iPhone (localStorage). */
 const D = window.PLAN_DATA;
-const KEY = 'entreno.v1';
+const KEY = 'omegafit.v1'; // clave nueva: empieza de cero sin las sesiones de prueba
+try { localStorage.removeItem('entreno.v1'); } catch (e) {}
 const LIB = Object.fromEntries(D.exercises.map(e => [e.name, e]));
 const SESS = D.sessions;
 const SESS_BY = Object.fromEntries(SESS.map(s => [s.id, s]));
@@ -128,11 +129,13 @@ function render() {
   tick();
 }
 
+function brand() { return '<div class="brand"><img src="icons/logo-160.png" alt=""><img class="name" src="icons/nombre.png" alt="OmegaFit"></div>'; }
+
 function viewSetup() {
   const sel = S._setup || { cycle: 1, idx: 0 };
-  return `<h1>Antes de empezar</h1>
+  return `${brand()}<h1>Antes de empezar</h1>
   <div class="card"><p>He cargado tu programa de 8 ciclos, tus 41 ejercicios y tu plan de comidas.</p>
-  <p class="muted small">Del Excel también he traído lo que tenías apuntado: ${S.workouts.length} sesiones del ciclo 1. Las verás en Progreso y como referencia de cargas.</p></div>
+  <p class="muted small">Empiezas de cero: lo que apuntes desde hoy será tu historial.</p></div>
   <div class="card"><h3>¿Por dónde vas?</h3>
   <label>Ciclo</label><select data-set="setup-cycle">${D.plan.map(p => `<option value="${p.cycle}" ${p.cycle == sel.cycle ? 'selected' : ''}>Ciclo ${p.cycle} · ${esc(p.phase)}</option>`).join('')}</select>
   <label>Próxima sesión que te toca</label><select data-set="setup-idx">${SESS.map((s, i) => `<option value="${i}" ${i == sel.idx ? 'selected' : ''}>${s.id.replace('D', 'Día ')} · ${SHORT[s.id]}</option>`).join('')}</select>
@@ -150,7 +153,7 @@ function viewHoy() {
   const last = sortedWorkouts().slice(-1)[0];
   const restHint = last && last.sessionId === 'D6' && last.date === today() && p.idx === 0;
   const ups = ex.filter(e => { const lp = lastPerf(e.name); return lp && reachedTop(lp.e, e.top, Math.min(e.sets, lp.e.sets.length)); }).map(e => e.name);
-  let h = `<h1>Hoy</h1><p class="muted" style="margin-top:-8px">${esc(fmtDate(today(), true))}</p>`;
+  let h = `${brand()}<h1>Hoy</h1><p class="muted" style="margin-top:-8px">${esc(fmtDate(today(), true))}</p>`;
   if (S.current) {
     h += `<div class="card hl"><h3>Sesión en curso</h3><p>${esc(SHORT[S.current.sessionId])} · ciclo ${S.current.cycle}</p><button class="primary block" data-act="goto" data-tab="sesion">Continuar</button></div>`;
   } else {
@@ -258,8 +261,8 @@ function lineChart(points, opts = {}) {
   const ticks = [mn + pad, (mn + mx) / 2, mx - pad];
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || '')}">
     ${ticks.map(t => `<line x1="${pl}" x2="${W - pr}" y1="${Y(t)}" y2="${Y(t)}" stroke="#2e3742" stroke-width="1"/><text x="${pl - 5}" y="${Y(t) + 4}" fill="#95a1ae" font-size="10" text-anchor="end">${fmtN(t)}</text>`).join('')}
-    <path d="${path}" fill="none" stroke="#4fd1a5" stroke-width="2.2" stroke-linejoin="round"/>
-    ${points.map((p, i) => `<circle cx="${X(i)}" cy="${Y(p.y)}" r="3.2" fill="#4fd1a5"/>`).join('')}
+    <path d="${path}" fill="none" stroke="#d8aa67" stroke-width="2.2" stroke-linejoin="round"/>
+    ${points.map((p, i) => `<circle cx="${X(i)}" cy="${Y(p.y)}" r="3.2" fill="#d8aa67"/>`).join('')}
     <text x="${pl}" y="${H - 5}" fill="#95a1ae" font-size="10">${esc(points[0].x)}</text>
     <text x="${W - pr}" y="${H - 5}" fill="#95a1ae" font-size="10" text-anchor="end">${esc(points[points.length - 1].x)}</text>
     <text x="${X(points.length - 1)}" y="${Y(points[points.length - 1].y) - 8}" fill="#eef1f4" font-size="11" text-anchor="end">${fmtN(points[points.length - 1].y)}${opts.unit || ''}</text>
@@ -457,7 +460,7 @@ function finishSession() {
 
 function exportData() {
   const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
-  const name = 'entreno-copia-' + today() + '.json';
+  const name = 'omegafit-copia-' + today() + '.json';
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(() => {}); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -469,7 +472,7 @@ function importData(file) {
       const d = JSON.parse(r.result);
       if (!d || !Array.isArray(d.workouts)) throw new Error('formato');
       S = Object.assign(blank(), d); save(); render(); toast('Copia cargada');
-    } catch (e) { toast('Ese archivo no es una copia de Entreno.'); }
+    } catch (e) { toast('Ese archivo no es una copia de OmegaFit.'); }
   };
   r.readAsText(file);
 }

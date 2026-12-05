@@ -1,4 +1,4 @@
-# Entreno
+# OmegaFit
 
 Web app personal para el iPhone: rutina de 8 ciclos (Push/Pull/Legs ×2), registro de series con cronómetro de descanso, cambio de ejercicio si la máquina está ocupada, plan de comidas con macros y seguimiento de peso, medidas y 1RM estimado.
 
