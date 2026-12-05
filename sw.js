@@ -1,5 +1,5 @@
-const CACHE = 'omegafit-v3';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'manifest.webmanifest', 'icons/omega-180.png', 'icons/omega-192.png', 'icons/omega-512.png', 'icons/logo-160.png', 'icons/nombre.png'];
+const CACHE = 'omegafit-v4';
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'diet.js', 'dieta.js', 'manifest.webmanifest', 'icons/omega-180.png', 'icons/omega-192.png', 'icons/omega-512.png', 'icons/logo-160.png', 'icons/nombre.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 // Red primero (para recibir actualizaciones) y caché si no hay cobertura

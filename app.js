@@ -123,8 +123,9 @@ const $view = document.getElementById('view');
 function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   document.body.classList.toggle('in-session', !!(S.current && ui.tab === 'sesion'));
-  if (!S.pos) { $view.innerHTML = viewSetup(); return; }
-  const v = { hoy: viewHoy, sesion: viewSession, dieta: viewDieta, progreso: viewProgreso, plan: viewPlan }[ui.tab] || viewHoy;
+  Diet.ensure();
+  if (!S.pos && (ui.tab === 'hoy' || ui.tab === 'sesion')) { $view.innerHTML = viewSetup(); tick(); return; }
+  const v = { hoy: viewHoy, sesion: viewSession, dieta: () => Diet.view(), progreso: viewProgreso, plan: viewPlan }[ui.tab] || viewHoy;
   $view.innerHTML = v();
   tick();
 }
@@ -140,13 +141,13 @@ function viewSetup() {
   <label>Ciclo</label><select data-set="setup-cycle">${D.plan.map(p => `<option value="${p.cycle}" ${p.cycle == sel.cycle ? 'selected' : ''}>Ciclo ${p.cycle} · ${esc(p.phase)}</option>`).join('')}</select>
   <label>Próxima sesión que te toca</label><select data-set="setup-idx">${SESS.map((s, i) => `<option value="${i}" ${i == sel.idx ? 'selected' : ''}>${s.id.replace('D', 'Día ')} · ${SHORT[s.id]}</option>`).join('')}</select>
   <p class="muted small">Puedes cambiarlo cuando quieras en Plan.</p>
-  <button class="primary block" data-act="setup-ok" style="margin-top:12px">Empezar</button></div>`;
+  <button class="primary block" data-act="setup-ok" style="margin-top:12px">Empezar</button></div>` + Diet.summary();
 }
 
 function viewHoy() {
   const p = S.pos;
   if (p.cycle > 8) {
-    return `<h1>Hoy</h1><div class="card hl"><h3>Programa terminado</h3><p>Has completado los 8 ciclos. Toca una semana de descanso activo antes del siguiente bloque.</p><button data-act="goto" data-tab="plan">Volver a un ciclo</button></div>` + dietSummary();
+    return `<h1>Hoy</h1><div class="card hl"><h3>Programa terminado</h3><p>Has completado los 8 ciclos. Toca una semana de descanso activo antes del siguiente bloque.</p><button data-act="goto" data-tab="plan">Volver a un ciclo</button></div>` + Diet.summary();
   }
   const sid = SESS[p.idx].id, sess = SESS_BY[sid], ci = cycleInfo(p.cycle, sid), ph = PHASE[p.cycle];
   const ex = planFor(p.cycle, sid);
@@ -171,21 +172,8 @@ function viewHoy() {
   if (p.idx === 0 && !S.measures.some(m => m.cycle === p.cycle)) {
     h += `<div class="card"><h3>Empieza el ciclo ${p.cycle}</h3><p class="small muted">Apunta peso y medidas en ayunas antes de la primera sesión.</p><button data-act="measure">Apuntar peso y medidas</button></div>`;
   }
-  h += dietSummary();
+  h += Diet.summary();
   return h;
-}
-
-function dietTotals(date) {
-  const sel = S.diet[date] || {}; let t = { kcal: 0, p: 0, c: 0, g: 0 };
-  for (const m of D.diet.meals) { const o = m.options.find(o => o.k === sel[m.id]); if (o) { t.kcal += kcal(o); t.p += o.p; t.c += o.c; t.g += o.g; } }
-  return t;
-}
-function dietSummary() {
-  const t = dietTotals(today()), tg = D.diet.target, sel = S.diet[today()] || {};
-  const n = D.diet.meals.filter(m => sel[m.id]).length;
-  return `<div class="card"><div class="row between"><h3>Dieta de hoy</h3><button class="ghost sm" data-act="goto" data-tab="dieta">Abrir</button></div>
-  <p class="small">${Math.round(t.kcal)} de ${tg.kcal} kcal · P ${t.p} de ${tg.p} g · ${n} de ${D.diet.meals.length} comidas marcadas</p>
-  <div class="bar ${t.kcal > tg.kcal * 1.05 ? 'over' : ''}"><i style="width:${Math.min(100, t.kcal / tg.kcal * 100)}%"></i></div></div>`;
 }
 
 function viewSession() {
@@ -228,28 +216,6 @@ function viewSession() {
   return h;
 }
 
-function viewDieta() {
-  const date = ui.dietDate, sel = S.diet[date] || {}, t = dietTotals(date), tg = D.diet.target;
-  const pct = (a, b) => Math.min(100, a / b * 100);
-  let h = `<h1>Dieta</h1>
-  <div class="row between card" style="padding:8px"><button class="sm" data-act="d-prev">‹</button><b>${date === today() ? 'Hoy' : esc(fmtDate(date, true))}</b><button class="sm" data-act="d-next">›</button></div>
-  <div class="card"><div class="macro-grid">
-    <div><b>${Math.round(t.kcal)}</b><span class="small muted">de ${tg.kcal} kcal</span></div>
-    <div><b>${t.p}</b><span class="small muted">de ${tg.p} g P</span></div>
-    <div><b>${t.c}</b><span class="small muted">de ${tg.c} g C</span></div>
-    <div><b>${t.g}</b><span class="small muted">de ${tg.g} g G</span></div></div>
-    <div class="bar ${t.kcal > tg.kcal * 1.05 ? 'over' : ''}" style="margin-top:10px"><i style="width:${pct(t.kcal, tg.kcal)}%"></i></div>
-    <p class="small muted">Toca una opción para marcarla como comida. Toca otra vez para desmarcar.</p></div>`;
-  for (const m of D.diet.meals) {
-    h += `<div class="card"><h3>${esc(m.name)}</h3>${m.options.map(o => `<button class="meal-opt ${sel[m.id] === o.k ? 'on' : ''}" data-act="meal" data-m="${m.id}" data-k="${o.k}">
-      <b>${m.options.length > 1 ? o.k + ' · ' : ''}${esc(o.title)}</b>
-      <div class="macros">${Math.round(kcal(o))} kcal · ${o.p} P · ${o.c} C · ${o.g} G</div>
-      <div class="items">${esc(o.items)}</div></button>`).join('')}</div>`;
-  }
-  h += `<p class="small muted">${esc(D.diet.note)}</p>`;
-  return h;
-}
-
 function lineChart(points, opts = {}) {
   // points: [{x:label, y:number}]
   if (points.length < 2) return '<p class="small muted">Hacen falta al menos 2 registros para dibujar la gráfica.</p>';
@@ -274,10 +240,12 @@ function viewProgreso() {
   let h = `<h1>Progreso</h1>`;
   // peso
   const ms = [...S.measures].sort((a, b) => a.date.localeCompare(b.date));
+  const wmap = new Map(Diet.weights().map(x => [x.date, x.weight])); ms.forEach(m => { if (m.weight) wmap.set(m.date, m.weight); });
+  const wpts = [...wmap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([d, w]) => ({ x: fmtDate(d), y: w }));
   h += `<div class="card"><div class="row between"><h3>Peso</h3><button class="sm" data-act="measure">Apuntar</button></div>
-    ${ms.length ? lineChart(ms.filter(m => m.weight).map(m => ({ x: fmtDate(m.date), y: m.weight })), { unit: ' kg', label: 'Peso' }) : '<p class="small muted">Sin registros. Apunta peso y medidas al empezar cada ciclo.</p>'}
+    ${wpts.length ? lineChart(wpts, { unit: ' kg', label: 'Peso' }) : '<p class="small muted">Sin registros. Apunta el peso en Dieta o aquí, con las medidas, al empezar cada ciclo.</p>'}
     ${ms.length ? `<table><tr><th>Fecha</th><th class="num">Peso</th><th class="num">Cintura</th><th class="num">Pecho</th><th class="num">Brazo</th><th class="num">Muslo</th><th></th></tr>
-    ${ms.slice().reverse().map(m => `<tr><td>${esc(fmtDate(m.date))}<br><span class="small muted">C${m.cycle}</span></td><td class="num">${fmtN(m.weight)}</td><td class="num">${fmtN(m.waist)}</td><td class="num">${fmtN(m.chest)}</td><td class="num">${fmtN(m.arm)}</td><td class="num">${fmtN(m.thigh)}</td><td><button class="ghost sm danger" data-act="del-measure" data-id="${m.id}">×</button></td></tr>`).join('')}</table>` : ''}
+    ${ms.slice().reverse().map(m => `<tr><td>${esc(fmtDate(m.date))}${m.cycle ? '<br><span class="small muted">C' + m.cycle + '</span>' : ''}</td><td class="num">${fmtN(m.weight)}</td><td class="num">${fmtN(m.waist)}</td><td class="num">${fmtN(m.chest)}</td><td class="num">${fmtN(m.arm)}</td><td class="num">${fmtN(m.thigh)}</td><td><button class="ghost sm danger" data-act="del-measure" data-id="${m.id}">×</button></td></tr>`).join('')}</table>` : ''}
   </div>`;
   // fuerza
   const names = [...new Set(ws.flatMap(w => w.entries.map(e => e.done)))];
@@ -292,7 +260,7 @@ function viewProgreso() {
   // adherencia
   const byC = {}; ws.forEach(w => { byC[w.cycle] = byC[w.cycle] || new Set(); byC[w.cycle].add(w.sessionId); });
   h += `<div class="card"><h3>Sesiones por ciclo</h3><table><tr><th>Ciclo</th><th>Fase</th><th class="num">Hechas</th></tr>
-    ${D.plan.filter(p => byC[p.cycle] || p.cycle <= S.pos.cycle).map(p => `<tr><td>${p.cycle}</td><td>${esc(p.phase)}</td><td class="num">${byC[p.cycle] ? byC[p.cycle].size : 0} de 6</td></tr>`).join('')}</table></div>`;
+    ${D.plan.filter(p => byC[p.cycle] || p.cycle <= (S.pos ? S.pos.cycle : 1)).map(p => `<tr><td>${p.cycle}</td><td>${esc(p.phase)}</td><td class="num">${byC[p.cycle] ? byC[p.cycle].size : 0} de 6</td></tr>`).join('')}</table></div>`;
   // historial
   h += `<h2>Historial</h2>`;
   if (!ws.length) h += '<p class="empty">Aún no hay sesiones.</p>';
@@ -307,6 +275,7 @@ function viewProgreso() {
 }
 
 function viewPlan() {
+  if (!S.pos) return `<h1>Plan</h1><div class="card"><p>Antes dime por qué ciclo y sesión vas.</p><button class="primary" data-act="goto" data-tab="hoy">Configurar</button></div>`;
   const p = S.pos;
   let h = `<h1>Plan</h1>
   <div class="card"><div class="row between"><div><span class="small muted">Te toca</span><br><b>${p.cycle > 8 ? 'Programa terminado' : 'Ciclo ' + p.cycle + ' · ' + esc(SHORT[SESS[p.idx].id])}</b></div><button class="sm" data-act="pos">Cambiar</button></div></div>
@@ -491,6 +460,7 @@ document.addEventListener('click', ev => {
   if (tab) { ui.tab = tab.dataset.tab; render(); window.scrollTo(0, 0); return; }
   const el = ev.target.closest('[data-act]'); if (!el) return;
   const a = el.dataset.act, i = +el.dataset.i, j = +el.dataset.j;
+  if (a.startsWith('d-') && Diet.click(a, el)) return;
   switch (a) {
     case 'setup-ok': { const s = S._setup || { cycle: 1, idx: 0 }; S.pos = { cycle: +s.cycle, idx: +s.idx }; delete S._setup; save(); render(); break; }
     case 'goto': ui.tab = el.dataset.tab; closeSheet(); render(); window.scrollTo(0, 0); break;
@@ -529,7 +499,7 @@ document.addEventListener('click', ev => {
     case 'd-next': ui.dietDate = addDays(ui.dietDate, 1); render(); break;
     case 'measure': sheetMeasure(); break;
     case 'measure-ok': {
-      const m = { id: 'm' + Date.now(), cycle: Math.min(S.pos.cycle, 8) };
+      const m = { id: 'm' + Date.now(), cycle: S.pos ? Math.min(S.pos.cycle, 8) : null };
       document.querySelectorAll('#sheet [data-m]').forEach(inp => { const k = inp.dataset.m; m[k] = k === 'date' ? inp.value : num(inp.value); });
       if (!m.weight && !m.waist) { toast('Apunta al menos el peso o la cintura'); break; }
       S.measures.push(m); save(); closeSheet(); render(); toast('Guardado'); break;
@@ -553,6 +523,7 @@ document.addEventListener('input', ev => {
     if (t.dataset.in === 'note') en.note = t.value; else en.sets[+t.dataset.j][t.dataset.in] = t.value;
     save(); return;
   }
+  if (Diet.input(t)) return;
   switch (t.dataset.set) {
     case 'setup-cycle': S._setup = Object.assign(S._setup || { cycle: 1, idx: 0 }, { cycle: +t.value }); break;
     case 'setup-idx': S._setup = Object.assign(S._setup || { cycle: 1, idx: 0 }, { idx: +t.value }); break;
@@ -562,8 +533,10 @@ document.addEventListener('input', ev => {
     case 'lib-q': ui.libQ = t.value; document.getElementById('lib').innerHTML = libList(); break;
   }
 });
+document.addEventListener('toggle', ev => Diet.toggle(ev.target), true);
 document.addEventListener('change', ev => {
   const t = ev.target;
+  if (Diet.change(t)) return;
   if (t.dataset.set === 'prog-ex') { ui.progEx = t.value; render(); }
   if (t.dataset.set === 'import' && t.files[0]) { importData(t.files[0]); t.value = ''; }
   if (t.dataset.set === 'setup-cycle' || t.dataset.set === 'setup-idx') save();
