@@ -1,6 +1,7 @@
 'use strict';
 /* OmegaFit: rutina, dieta y progreso. Todo se guarda en este iPhone (localStorage). */
 const D = window.PLAN_DATA;
+const APP_VERSION = '5';
 const KEY = 'omegafit.v1'; // clave nueva: empieza de cero sin las sesiones de prueba
 try { localStorage.removeItem('entreno.v1'); } catch (e) {}
 const LIB = Object.fromEntries(D.exercises.map(e => [e.name, e]));
@@ -293,6 +294,7 @@ function viewPlan() {
   <div class="card"><p class="small muted">Todo se guarda solo en este iPhone. Haz una copia de vez en cuando y guárdala en iCloud Drive.</p>
   <div class="row wrap"><button data-act="export">Exportar copia</button><label class="btn" style="margin:0;color:var(--text);font-size:16px">Importar copia<input type="file" accept="application/json,.json" data-set="import" hidden></label></div>
   <button class="ghost sm danger" data-act="reset" style="margin-top:10px">Borrar todo y empezar de cero</button></div>
+  <p class="small muted">Versión ${APP_VERSION}</p>
   <p class="small muted">Programa orientativo para adultos sanos sin lesiones. Ante dolor agudo, mareo o dolor en el pecho, para y busca atención.</p>`;
   return h;
 }
@@ -544,4 +546,22 @@ document.addEventListener('change', ev => {
 
 if (S.current) ui.tab = 'sesion';
 render();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+// aviso de versión nueva: compara con version.json sin caché
+async function checkUpdate() {
+  if (location.protocol !== 'https:') return;
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json();
+    if (j.v !== APP_VERSION && !document.getElementById('upd')) {
+      const b = document.createElement('div'); b.id = 'upd'; b.className = 'upd';
+      b.innerHTML = '<span class="grow">Hay una versión nueva de la app.</span><button class="primary sm" id="upd-btn">Actualizar</button>';
+      document.body.appendChild(b);
+      document.getElementById('upd-btn').onclick = async () => {
+        try { const regs = await navigator.serviceWorker.getRegistrations(); for (const g of regs) await g.unregister(); const ks = await caches.keys(); for (const k of ks) await caches.delete(k); } catch (e) {}
+        location.replace(location.pathname + '?v=' + j.v);
+      };
+    }
+  } catch (e) {}
+}
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
